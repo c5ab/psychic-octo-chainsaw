@@ -1,4 +1,3 @@
-
 name: Build Cinejoy Android TV APK
 
 on:
@@ -19,79 +18,75 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      # 1. Download repository
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. Install Java 17 BEFORE Android SDK setup
       - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      # 3. Install Android SDK
+      # Do not request the obsolete SDK package named "tools".
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
 
-      # 4. Extract Android project ZIP
-      - name: Extract project ZIP
+      - name: Extract Android project ZIP
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/cinejoy-project"
 
-          ZIP_FILE=$(find "$GITHUB_WORKSPACE" \
-            -maxdepth 1 -type f -iname '*.zip' | head -n 1)
-
-          if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: No ZIP file found in repository root."
+          mapfile -t ZIP_FILES < <(find "$GITHUB_WORKSPACE" -maxdepth 1 -type f -iname '*.zip' -print)
+          if [ "${#ZIP_FILES[@]}" -eq 0 ]; then
+            echo "ERROR: No .zip file found in the repository root."
+            echo "Place your Android Studio project ZIP beside this workflow's repository files."
+            exit 1
+          fi
+          if [ "${#ZIP_FILES[@]}" -gt 1 ]; then
+            echo "ERROR: More than one ZIP was found in the repository root:"
+            printf ' - %s\n' "${ZIP_FILES[@]}"
+            echo "Keep only the intended Android project ZIP in the repository root."
             exit 1
           fi
 
-          echo "Extracting: $ZIP_FILE"
+          echo "Extracting ${ZIP_FILES[0]}"
+          unzip -q "${ZIP_FILES[0]}" -d "$RUNNER_TEMP/cinejoy-project"
 
-          mkdir -p "$RUNNER_TEMP/android-project"
-          unzip -q "$ZIP_FILE" -d "$RUNNER_TEMP/android-project"
-
-          echo "Extraction complete."
-
-      # 5. Find Android Gradle project
       - name: Locate Gradle project
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
+          mapfile -t WRAPPERS < <(find "$RUNNER_TEMP/cinejoy-project" -type f -name gradlew -print)
 
-          WRAPPER=$(find "$RUNNER_TEMP/android-project" \
-            -type f -name gradlew | head -n 1)
-
-          if [ -z "$WRAPPER" ]; then
-            echo "ERROR: gradlew not found in ZIP."
-            echo "Make sure the ZIP contains a complete Android Studio project."
+          if [ "${#WRAPPERS[@]}" -eq 0 ]; then
+            echo "ERROR: No gradlew file found in the extracted ZIP."
+            echo "The ZIP must contain a Gradle-based Android Studio project."
+            exit 1
+          fi
+          if [ "${#WRAPPERS[@]}" -gt 1 ]; then
+            echo "ERROR: Multiple Gradle projects found. Please provide one Android project ZIP."
+            printf ' - %s\n' "${WRAPPERS[@]}"
             exit 1
           fi
 
-          PROJECT_DIR=$(dirname "$WRAPPER")
-
+          PROJECT_DIR="$(dirname "${WRAPPERS[0]}")"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Using Gradle project: $PROJECT_DIR"
 
-          echo "Found project at: $PROJECT_DIR"
-
-      # 6. Configure Gradle
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      # 7. Build APK
-      - name: Build Debug APK
+      - name: Build debug APK
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
           cd "$PROJECT_DIR"
-
-          chmod +x gradlew
-
+          chmod +x ./gradlew
           ./gradlew --no-daemon clean assembleDebug
 
-      # 8. Upload APK
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
